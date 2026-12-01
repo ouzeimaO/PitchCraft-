@@ -3,17 +3,18 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-const apiKey = process.env.DEEPSEEK_API_KEY;
+// PitchCraft conserve le fournisseur OpenAI déjà utilisé dans le projet.
+// La clé reste exclusivement côté serveur.
+const apiKey = process.env.OPENAI_API_KEY;
 const client = apiKey
   ? new OpenAI({
       apiKey,
-      baseURL: process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com",
       timeout: 60000,
       maxRetries: 2,
     })
   : null;
 
-const MODEL = process.env.DEEPSEEK_MODEL || "deepseek-flash";
+const MODEL = process.env.OPENAI_MODEL || "gpt-5-nano";
 
 function normalizeSpeech(data) {
   const sections = Array.isArray(data?.sections)
@@ -24,7 +25,7 @@ function normalizeSpeech(data) {
     : [];
 
   if (!sections.length) {
-    throw new Error("Le modèle IA a renvoyé un discours incomplet. Réessaie avec une description plus précise.");
+    throw new Error("OpenAI a renvoyé un discours incomplet. Réessaie avec une description plus précise.");
   }
 
   return {
@@ -36,7 +37,7 @@ function normalizeSpeech(data) {
 
 async function generatePitch(project) {
   if (!client) {
-    const error = new Error("La clé DEEPSEEK_API_KEY est absente. Ajoute-la dans le fichier backend/.env puis redémarre le serveur.");
+    const error = new Error("La clé OPENAI_API_KEY est absente. Ajoute-la dans le fichier backend/.env puis redémarre le serveur.");
     error.status = 503;
     throw error;
   }
@@ -75,32 +76,26 @@ Règles impératives :
 `;
 
   try {
-    const response = await client.chat.completions.create({
+    const response = await client.responses.create({
       model: MODEL,
-      messages: [
+      input: [
         { role: "system", content: "Tu es un expert francophone en prise de parole, entrepreneuriat et communication. Tu produis des discours crédibles, clairs et adaptés à l'oral." },
         { role: "user", content: prompt },
       ],
-      response_format: { type: "json_object" },
-      temperature: 0.7,
-      max_tokens: 5000,
+      text: { format: { type: "json_object" } },
     });
 
-    const raw = response.choices?.[0]?.message?.content;
-    if (!raw) throw new Error("Le fournisseur IA a renvoyé une réponse vide.");
+    const raw = response.output_text;
+    if (!raw) throw new Error("OpenAI a renvoyé une réponse vide.");
     return normalizeSpeech(JSON.parse(raw));
   } catch (error) {
     if (error.status) throw error;
-    const wrapped = new Error(
-      error.statusCode === 401
-        ? "La clé DeepSeek est invalide. Vérifie DEEPSEEK_API_KEY."
-        : error.statusCode === 402
-          ? "Le solde de ton compte DeepSeek est insuffisant."
-          : error.statusCode === 429
-            ? "Le service IA est momentanément trop sollicité. Réessaie dans un instant."
-            : `Impossible de générer le discours : ${error.message || "erreur du fournisseur IA"}`
-    );
-    wrapped.status = error.statusCode || 502;
+    const status = error.statusCode || error.status || 502;
+    let message = `Impossible de générer le discours avec OpenAI : ${error.message || "erreur du fournisseur"}`;
+    if (status === 401) message = "La clé OpenAI est invalide. Vérifie OPENAI_API_KEY dans backend/.env.";
+    else if (status === 429) message = "La limite ou le quota OpenAI est atteint. Vérifie ton compte et réessaie.";
+    const wrapped = new Error(message);
+    wrapped.status = status;
     throw wrapped;
   }
 }
